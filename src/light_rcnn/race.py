@@ -53,6 +53,7 @@ COCO_KO = {
 
 RACES = {  # race configuration -> selector label
     "models": "v2 · v3 · YOLO26",
+    "rcnn": "v2 · v3 · Faster R-CNN",
     "improvement": "개선 전 vs 개선 후",
 }
 MODELS_PRESET = "deploy"  # R-CNN lanes of the model race: Ultralytics' fusion and memory-format rule
@@ -120,7 +121,7 @@ class RaceResult:
 @dataclass(frozen=True)
 class Lane:
     key: str
-    model: str  # 'light_rcnn_v2', 'light_rcnn_v3' or 'yolo26'
+    model: str  # 'light_rcnn_v2', 'light_rcnn_v3', 'faster_rcnn' or 'yolo26'
     label: str
     colors: tuple[str, str]  # light theme, dark theme
     preset: str | None = None  # inference preset of an R-CNN lane
@@ -135,6 +136,10 @@ def race_lanes(race: str, preset: str = IMPROVEMENT_PRESET) -> list[Lane]:
         return [Lane("light_rcnn_v2", "light_rcnn_v2", "Lite R-CNN v2", BLUE, MODELS_PRESET),
                 Lane("light_rcnn_v3", "light_rcnn_v3", "Lite R-CNN v3", RED, MODELS_PRESET),
                 Lane("yolo26", "yolo26", "YOLO26n", AQUA)]
+    if race == "rcnn":  # R-CNN family only; v3 takes aqua here because red sits too close to orange
+        return [Lane("light_rcnn_v2", "light_rcnn_v2", "Lite R-CNN v2", BLUE, MODELS_PRESET),
+                Lane("light_rcnn_v3", "light_rcnn_v3", "Lite R-CNN v3", AQUA, MODELS_PRESET),
+                Lane("faster_rcnn", "faster_rcnn", "Faster R-CNN (ResNet50)", ORANGE, MODELS_PRESET)]
     if race == "improvement":
         return [Lane("before", "light_rcnn_v2", "Lite R-CNN v2 개선 전", ORANGE, BEFORE_PRESET),
                 Lane("after", "light_rcnn_v2", "Lite R-CNN v2 개선 후", BLUE, preset),
@@ -161,7 +166,7 @@ def coco_category_names() -> list[str]:
 
 def load_rcnn_racer(key: str, label: str, color: str, weights: str | Path, config: dict,
                     device: str = "cpu", score_threshold: float = 0.25, max_detections: int = 100,
-                    note: str = "", options: Options = MODELS_PRESET) -> Racer:
+                    note: str = "", options: Options = MODELS_PRESET, kind: str = "light_rcnn") -> Racer:
     """Light R-CNN (v2 or v3, architecture read from the checkpoint) with an inference preset.
 
     ``options`` is a preset name, InferenceOptions or mapping (light_rcnn.inference_opts); the
@@ -188,7 +193,8 @@ def load_rcnn_racer(key: str, label: str, color: str, weights: str | Path, confi
     if options.nms == "soft":
         options = dataclasses.replace(options, soft_nms_min_score=score_threshold)
     torch_device = torch.device(device)
-    model = load_comparison_model("light_rcnn", config, str(weights))
+    # kind 'faster_rcnn' with no weights file = torchvision COCO weights (downloaded once, then cached)
+    model = load_comparison_model(kind, config, str(weights) if weights else None)
     set_detection_limits(model, score_threshold, max_detections)
     record = apply_inference_options(model, options, torch_device)
     if options.soft_nms_min_score != preset_floor:

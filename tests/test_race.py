@@ -237,8 +237,9 @@ def fake_models(monkeypatch, fresh_page):
     models = SimpleNamespace(calls=[], broken=set(), records={})
 
     def load_rcnn(key, label, color, weights, config, device="cpu", score_threshold=0.25,
-                  max_detections=100, note="", options="deploy"):
+                  max_detections=100, note="", options="deploy", kind="light_rcnn"):
         models.calls.append(("rcnn", key, options, score_threshold, max_detections))
+        models.kinds = {**getattr(models, "kinds", {}), key: (kind, weights)}
         if options in models.broken:
             raise RuntimeError("broken checkpoint")
         found = [Detection((5.0, 5.0, 60.0, 90.0), 0.9, "person")]
@@ -476,3 +477,10 @@ def test_race_page_with_the_trained_models(monkeypatch, fresh_page):
     assert metrics[SPEED_LABEL].value.endswith("×")
     caption = next(c.value for c in page.caption if c.value.startswith("개선 후 설정"))
     assert "RPN 점수 하한 0.05" in caption  # apply_inference_options' summary of the fast preset
+
+
+def test_rcnn_race_puts_faster_rcnn_beside_v2_and_v3():
+    lanes = race_lanes("rcnn")
+    assert [lane.model for lane in lanes] == ["light_rcnn_v2", "light_rcnn_v3", "faster_rcnn"]
+    assert all(lane.preset == "deploy" for lane in lanes)
+    assert len({lane.color() for lane in lanes}) == 3

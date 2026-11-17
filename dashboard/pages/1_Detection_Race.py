@@ -97,8 +97,9 @@ def load_racer(model: str, preset: str | None, device: str, weights: str, score:
         racer = load_yolo_racer(model, "YOLO26n", "", weights, device, score, cap,
                                 int(CONFIG.get("image_size", 640)))
     else:
-        racer = load_rcnn_racer(model, model, "", weights, CONFIG, device, score, cap,
-                                options=preset)
+        racer = load_rcnn_racer(model, model, "", weights or None, CONFIG, device, score, cap,
+                                options=preset,
+                                kind="faster_rcnn" if model == "faster_rcnn" else "light_rcnn")
     warm_up([racer], prepare_image(_sample_image()))
     return racer
 
@@ -139,6 +140,8 @@ def lane_racers(lanes, device: str):
             if not HAS_ULTRALYTICS:
                 missing.append(f"{lane.label} (Ultralytics 미설치)")
                 continue
+        elif lane.model == "faster_rcnn":
+            weights = ""  # torchvision COCO weights: downloaded on first use, then cached
         else:
             weights = str(RCNN_WEIGHTS[lane.model])
             if not Path(weights).is_file():
@@ -281,6 +284,10 @@ with st.container():  # fixed slot: load spinners and waits never shift the tabs
 if race == "improvement":
     st.caption("같은 Lite R-CNN v2 가중치를 개선 전(기본 설정)과 개선 후(추론 설정)로 나란히 달리게 합니다. "
                "다시 학습하지 않고 설정만 바꿨을 때 얼마나 빨라지는지 보세요. YOLO26n은 참고용입니다.")
+elif race == "rcnn":
+    st.caption("같은 사진을 Lite R-CNN v2·v3와 Faster R-CNN(ResNet50)이 같은 규칙으로 처리합니다. 세 모델 모두 "
+               "2단계 R-CNN 검출기라 같은 계열 안에서 얼마나 가벼워졌는지 보여 줍니다. Faster R-CNN은 CPU에서 "
+               "느려 한 번 달리는 데 몇 초 걸릴 수 있고, 처음에는 COCO 가중치를 내려받습니다.")
 else:
     st.caption("같은 사진을 Lite R-CNN v2·v3와 YOLO26n이 같은 규칙으로 처리합니다. "
                "누가 먼저 끝내고, 무엇을 찾았을까요?")
@@ -385,7 +392,8 @@ for rank, result in enumerate(results, start=1):
 st.dataframe(rows, hide_index=True, width="stretch")
 
 rule = ("R-CNN 레인은 Ultralytics가 YOLO에 적용하는 것과 같은 Conv+BN 융합·메모리 형식 규칙(배포 기본)으로 "
-        "실행합니다. " if race == "models" else "")
+        "실행합니다. " if race == "models" else
+        "세 R-CNN 레인 모두 같은 Conv+BN 융합·메모리 형식 규칙(배포 기본)으로 실행합니다. " if race == "rcnn" else "")
 st.caption(
     f"측정 장치: {device_name(device)} · torch 스레드 {torch.get_num_threads()}개 · 예열 1회 뒤 반복 {repeats}회 중앙값 · "
     f"점수 임계값 {SCORE_FLOOR:g}(측정)·{min_score:g}(표시) · 최대 검출 {MAX_DETECTIONS}개 · "
