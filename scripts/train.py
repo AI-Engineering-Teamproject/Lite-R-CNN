@@ -6,6 +6,7 @@ import math
 import random
 import shutil
 import subprocess
+import time
 from collections import defaultdict
 from copy import deepcopy
 from datetime import datetime
@@ -287,7 +288,7 @@ def main():
     ):
         raise ValueError("Invalid epoch, batch, worker, validation or subset settings")
     if saved:
-        for key in ("model", "num_classes", "image_size", "distillation", "data", "seed"):
+        for key in ("model", "num_classes", "image_size", "distillation", "data", "seed", "ablation_reset_training_rng"):
             if config.get(key) != saved["config"].get(key):
                 raise ValueError(
                     f"Cannot change {key} on resume; start a new run with --init-weights"
@@ -426,6 +427,9 @@ def main():
     else:  # torch 2.2 compatibility
         scaler = torch.cuda.amp.GradScaler(enabled=amp_enabled)
     start_epoch, global_step, best_ap, best_epoch = 0, 0, -math.inf, None
+    # Keep data order independent of optional teacher/adapter construction.
+    if not saved and config.get("ablation_reset_training_rng", False):
+        seed_everything(config["seed"])
     if saved:
         optimizer.load_state_dict(saved["optimizer"])
         scheduler.load_state_dict(saved["scheduler"])
@@ -461,6 +465,7 @@ def main():
         f"distillation={kd.get('enabled', False)}; epoch {start_epoch + 1}/{train['epochs']}"
     )
     for epoch in range(start_epoch, train["epochs"]):
+        epoch_start = time.perf_counter()
         trainer.train()
         totals = defaultdict(float)
         steps = 0
@@ -496,6 +501,10 @@ def main():
             progress.set_postfix(loss=f"{float(loss.detach()):.3f}")
         if not steps:
             raise FloatingPointError("No optimizer updates completed this epoch")
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+        training_seconds = time.perf_counter() - epoch_start
+        validation_start = time.perf_counter()
         metrics = None
         improved = False
         if (epoch + 1) % train["validate_every"] == 0 or epoch + 1 == train["epochs"]:
@@ -513,6 +522,9 @@ def main():
             improved = ap > best_ap
             if improved:
                 best_ap, best_epoch = ap, epoch + 1
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+        validation_seconds = time.perf_counter() - validation_start
         checkpoint = {
             "format_version": 1,
             "model": student.state_dict(),
@@ -535,6 +547,8 @@ def main():
         record = {
             "epoch": epoch + 1,
             "global_step": global_step,
+            "training_seconds": training_seconds,
+            "validation_seconds": validation_seconds,
             "losses": {key: value / steps for key, value in totals.items()},
             "learning_rate": optimizer.param_groups[0]["lr"],
             "validation": metrics,

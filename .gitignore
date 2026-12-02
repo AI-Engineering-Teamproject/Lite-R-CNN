@@ -24,3 +24,6 @@ checkpoints/
 .pytest_cache/
 .ruff_cache/
 yolo26n.pt
+
+outputs/ablation_v3/
+outputs/ablation_v3_smoke/
